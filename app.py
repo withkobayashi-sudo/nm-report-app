@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import base64
 import gc
-import hmac
 import io
-import os
 import re
-import time
 import unicodedata
 import zipfile
 from copy import copy
@@ -22,8 +19,6 @@ from openpyxl.cell.cell import MergedCell
 EXPECTED_ATTRIBUTES = {"役員", "準役員", "会員", "幹事候補", "見学"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_UNCOMPRESSED_EXCEL_BYTES = 100 * 1024 * 1024
-MAX_LOGIN_ATTEMPTS = 5
-LOGIN_LOCK_SECONDS = 5 * 60
 PRICE_BY_CATEGORY = {
     "自支部役員": 0,
     "役員": 1_000,
@@ -725,59 +720,92 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    try:
-        configured_password = str(st.secrets["APP_PASSWORD"])
-    except (KeyError, FileNotFoundError):
-        configured_password = os.environ.get("APP_PASSWORD", "")
+    def get_secret_value(key: str, default: Any = None) -> Any:
+        try:
+            return st.secrets.get(key, default)
+        except (FileNotFoundError, KeyError):
+            return default
 
-    if not configured_password:
-        st.error("アクセス用パスワードが未設定です。管理者にお問い合わせください。")
-        st.stop()
+    def get_user_value(key: str) -> str:
+        try:
+            value = st.user.get(key, "")
+        except AttributeError:
+            value = getattr(st.user, key, "")
+        return normalize_text(value)
 
-    if not st.session_state.get("authenticated", False):
+    allowed_email_config = get_secret_value("ALLOWED_EMAILS", [])
+    if isinstance(allowed_email_config, str):
+        allowed_emails = {
+            email.strip().lower()
+            for email in re.split(r"[,;\n]+", allowed_email_config)
+            if email.strip()
+        }
+    else:
+        allowed_emails = {normalize_text(email).lower() for email in allowed_email_config if normalize_text(email)}
+
+    auth_config = get_secret_value("auth", {})
+    auth_is_configured = bool(
+        auth_config
+        and auth_config.get("redirect_uri")
+        and auth_config.get("cookie_secret")
+        and auth_config.get("client_id")
+        and auth_config.get("client_secret")
+        and auth_config.get("server_metadata_url")
+    )
+
+    if not auth_is_configured:
         st.markdown(
-            '<div class="nm-step"><span class="nm-step-number">🔒</span><h2>パスワードを入力</h2></div>',
+            '<div class="nm-step"><span class="nm-step-number">🔒</span><h2>Googleログイン設定</h2></div>',
             unsafe_allow_html=True,
         )
         with st.container(border=True):
-            st.markdown("このシステムはお試し利用者専用です。案内された共通パスワードを入力してください。")
-            locked_until = float(st.session_state.get("login_locked_until", 0))
-            remaining_seconds = max(0, int(locked_until - time.time()))
-            if remaining_seconds > 0:
-                remaining_minutes = max(1, (remaining_seconds + 59) // 60)
-                st.error(f"パスワードを5回間違えたため一時ロック中です。約{remaining_minutes}分後に再度お試しください。")
-                st.stop()
-            with st.form("login_form", clear_on_submit=False):
-                entered_password = st.text_input(
-                    "パスワード",
-                    type="password",
-                    placeholder="パスワードを入力",
-                    autocomplete="current-password",
-                )
-                login_clicked = st.form_submit_button("ログイン", use_container_width=True)
-            if login_clicked:
-                if hmac.compare_digest(entered_password, configured_password):
-                    st.session_state["authenticated"] = True
-                    st.session_state["login_failed_attempts"] = 0
-                    st.session_state.pop("login_locked_until", None)
-                    st.rerun()
-                else:
-                    failed_attempts = int(st.session_state.get("login_failed_attempts", 0)) + 1
-                    st.session_state["login_failed_attempts"] = failed_attempts
-                    if failed_attempts >= MAX_LOGIN_ATTEMPTS:
-                        st.session_state["login_failed_attempts"] = 0
-                        st.session_state["login_locked_until"] = time.time() + LOGIN_LOCK_SECONDS
-                        st.error("パスワードを5回間違えたため、5分間ロックします。")
-                    else:
-                        remaining_attempts = MAX_LOGIN_ATTEMPTS - failed_attempts
-                        st.error(f"パスワードが違います。あと{remaining_attempts}回間違えると5分間ロックされます。")
+            st.error("Googleログインの設定がまだ完了していません。管理者にお問い合わせください。")
+            st.caption("Streamlit CloudのSecretsに、Googleログイン情報と許可メール一覧を設定すると利用できます。")
+            st.code(
+                """[auth]
+redirect_uri = "https://あなたのアプリURL.streamlit.app/oauth2callback"
+cookie_secret = "長くてランダムな文字列"
+client_id = "Google Cloudで発行したClient ID"
+client_secret = "Google Cloudで発行したClient Secret"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+
+ALLOWED_EMAILS = [
+  "with.info0827@gmail.com"
+]""",
+                language="toml",
+            )
         st.stop()
 
-    logout_space, logout_col = st.columns([5, 1])
+    if not st.user.is_logged_in:
+        st.markdown(
+            '<div class="nm-step"><span class="nm-step-number">🔒</span><h2>Googleでログイン</h2></div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            st.markdown("このシステムは許可されたテスト利用者専用です。Googleアカウントでログインしてください。")
+            st.button("Googleでログイン", type="primary", on_click=st.login, use_container_width=True)
+        st.stop()
+
+    user_email = get_user_value("email").lower()
+    user_name = get_user_value("name") or user_email
+    if not user_email or user_email not in allowed_emails:
+        st.markdown(
+            '<div class="nm-step"><span class="nm-step-number">🚫</span><h2>利用許可がありません</h2></div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True):
+            st.error("このGoogleアカウントは現在、このシステムの利用許可リストに登録されていません。")
+            if user_email:
+                st.write(f"ログイン中のメールアドレス：{user_email}")
+            st.caption("テスト期間が終了した場合、管理者が許可リストからメールアドレスを削除すると利用できなくなります。")
+            st.button("ログアウト", on_click=st.logout, use_container_width=True)
+        st.stop()
+
+    login_info_col, logout_col = st.columns([4, 1])
+    with login_info_col:
+        st.caption(f"{user_name}（{user_email}）でログイン中")
     with logout_col:
-        if st.button("ログアウト", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
+        st.button("ログアウト", on_click=st.logout, use_container_width=True)
 
     if "upload_nonce" not in st.session_state:
         st.session_state["upload_nonce"] = 0

@@ -22,15 +22,28 @@ Windowsでは仮想環境の有効化に `.venv\\Scripts\\activate` を使用し
 streamlit run app.py
 ```
 
-## お試し利用者用パスワード
+## Googleログイン・許可メール設定
 
-`.streamlit/secrets.example.toml` を `.streamlit/secrets.toml` として保存し、`APP_PASSWORD` に共通パスワードを設定します。実際の `secrets.toml` はGitHubなどで公開しないでください。
+このアプリはGoogleログイン後、許可メールリストに登録されている人だけが利用できます。
+
+`.streamlit/secrets.example.toml` を `.streamlit/secrets.toml` として保存し、Googleログイン情報と許可メールを設定します。実際の `secrets.toml` はGitHubなどで公開しないでください。
 
 Streamlit Community Cloudへ公開する場合は、アプリの「Settings」→「Secrets」に次の形式で登録します。
 
 ```toml
-APP_PASSWORD = "任意のパスワード"
+[auth]
+redirect_uri = "https://あなたのアプリURL.streamlit.app/oauth2callback"
+cookie_secret = "長くてランダムなランダム文字列"
+client_id = "Google Cloudで発行したClient ID"
+client_secret = "Google Cloudで発行したClient Secret"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+
+ALLOWED_EMAILS = [
+  "with.info0827@gmail.com"
+]
 ```
+
+テスト利用者を追加するときは `ALLOWED_EMAILS` にGoogleログイン用メールアドレスを追加します。テスト期間が終わった人は、このリストからメールアドレスを削除すると利用できなくなります。
 
 ブラウザで表示された画面から、次の順に操作します。
 
@@ -66,7 +79,8 @@ APP_PASSWORD = "任意のパスワード"
 
 - Googleフォームとの直接連携はありません。
 - キャンセル請求欄と見学者一覧への自動入力は行いません。
-- 複数の異なる帳票レイアウトを同時処理する機能、利用者ごとの個別アカウント機能はありません（現在は共通パスワード方式です）。
+- 複数の異なる帳票レイアウトを同時処理する機能はありません。
+- 契約者ごとのサブスク自動課金連携はまだありません。現在は許可メールリストで利用可否を管理します。
 
 ## 個人情報・安全対策
 
@@ -75,6 +89,6 @@ APP_PASSWORD = "任意のパスワード"
 - 利用データのキャッシュは行いません。
 - Excelへ転記する文字列はすべてプレーンテキストとして保存し、数式として実行されないようにしています。
 - 詳細な内部エラーは利用者画面へ表示しません。
-- パスワードを5回間違えると、そのブラウザセッションを5分間ロックします。
+- Googleログイン後、許可メールリストにないアカウントは利用できません。
 - ダウンロード後は「作業を終了してデータを消去」ボタンで、アップロードデータと作成済みレポートをメモリから消去できます。
 - CORS・XSRF保護を有効にしています。ローカル実行時は匿名の利用統計送信も無効にしています。
